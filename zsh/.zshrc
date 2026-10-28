@@ -145,8 +145,9 @@ extract() {
         shift
 
         # Loop through each character in the flag group (e.g., "odn" -> 'o', 'd', 'n')
-        for (( i=0; i<${#flags}; i++ )); do
-          local char="${flags:i:1}"
+       while [[ -n "$flags" ]]; do
+          local char="${flags%"${flags#?}"}" 
+          flags="${flags#?}" 
           case "$char" in
             d) delete_after=true ;;
             o) auto_dir=true ;;
