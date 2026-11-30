@@ -125,8 +125,9 @@ function y() {
     [ "$cwd" != "$PWD" ] && [ -d "$cwd" ] && builtin cd -- "$cwd"
     rm -f -- "$tmp"
 }
-unzip_to_folder() {
-    unzip "$1" -d "${1%.zip}"
+
+mkcd() {
+  md "$1" && cd "$1"
 }
 
 lstarnoaria2() {
