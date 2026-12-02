@@ -65,8 +65,7 @@ zinit snippet OMZP::rsync
 zinit snippet OMZP::aliases
 zinit snippet OMZP::systemd
 
-autoload -Uz compinit && compinit
-zinit cdreplay -q
+
 
 ## edit command via neovim
 autoload -U edit-command-line
@@ -126,30 +125,238 @@ function y() {
     [ "$cwd" != "$PWD" ] && [ -d "$cwd" ] && builtin cd -- "$cwd"
     rm -f -- "$tmp"
 }
-unzip_to_folder() {
-    unzip "$1" -d "${1%.zip}"
+
+mkcd() {
+  md "$1" && cd "$1"
 }
 
-extract_to_dir() {
-  local file="$1"
-  local dir="${file%.tar*}"
-  dir="${dir%.tgz}"
+lstarnoaria2() {
+    setopt local_options extended_glob
+    # (#i) makes the glob case-insensitive; (N) acts like nullglob; (.) matches regular files
+    local -a matches=(*(#i)\.(tar|zip|7z|rar)(N.))
+    local file
 
-  if [[ -z "$file" || ! -f "$file" ]]; then
-    echo "Error: File '$file' not found." >&2
+    for file in "${matches[@]}"; do
+        if [[ ! -e "$file.aria2" ]]; then
+            if [[ -t 1 ]]; then
+                print -r -- ${(q-)file}
+            else
+                print -r -- "$file"
+            fi
+        fi
+    done
+}
+
+extract() {
+  local delete_after=false
+  local auto_dir=false
+  local quiet=false
+  local custom_dir=""
+  local files=()
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --)
+        shift
+        files+=("$@")
+        break
+        ;;
+      -*)
+        local flags="${1#-}"
+        shift
+
+        while [[ -n "$flags" ]]; do
+          local char="${flags%"${flags#?}"}"
+          flags="${flags#?}"
+          case "$char" in
+            d) delete_after=true ;;
+            o) auto_dir=true ;;
+            q) quiet=true ;;
+            n)
+              if [[ -n "$flags" ]]; then
+                custom_dir="$flags"
+                flags=""
+              elif [[ $# -gt 0 ]]; then
+                custom_dir="$1"
+                shift
+              else
+                echo "Error: Option '-n' requires a directory argument." >&2
+                return 1
+              fi
+              ;;
+            *)
+              echo "Error: Unknown option '-$char'" >&2
+              return 1
+              ;;
+          esac
+        done
+        ;;
+      *)
+        files+=("$1")
+        shift
+        ;;
+    esac
+  done
+
+  if [[ ${#files[@]} -eq 0 && ! -t 0 ]]; then
+    local line
+    while IFS= read -r line; do
+      [[ -n "$line" ]] && files+=("$line")
+    done
+  fi
+
+  if [[ ${#files[@]} -eq 0 ]]; then
+    echo "Error: No archive files specified." >&2
     return 1
   fi
 
-  mkdir -p "$dir" && pv "$file" | tar -xf - -C "$dir"
+  local sevenz_bin=""
+  local cmd
+  for cmd in 7zz 7z 7za; do
+    if command -v "$cmd" >/dev/null 2>&1; then
+      sevenz_bin="$cmd"
+      break
+    fi
+  done
+
+  for file in "${files[@]}"; do
+    if [[ ! -f "$file" ]]; then
+      echo "Error: File '$file' not found." >&2
+      continue
+    fi
+
+    local lower_file
+    if [[ -n "${ZSH_VERSION:-}" ]]; then
+      lower_file="${file:l}"
+    else
+      lower_file="${file,,}"
+    fi
+
+    local base_no_ext="$file"
+
+    case "$lower_file" in
+      *.tar.gz|*.tar.bz2|*.tar.xz|*.tar.zst|*.tar.lz|*.tar.lzma|*.tar)
+        base_no_ext="${file%.[Tt][Aa][Rr]*}"
+        ;;
+      *.tgz)
+        base_no_ext="${file%.[Tt][Gg][Zz]}"
+        ;;
+      *.zip|*.7z|*.rar)
+        base_no_ext="${file%.*}"
+        ;;
+    esac
+
+    local archive_name
+    archive_name="$(basename "$base_no_ext")"
+
+    local target_dir="."
+    if [[ -n "$custom_dir" && "$auto_dir" == true ]]; then
+      target_dir="$custom_dir/$archive_name"
+    elif [[ -n "$custom_dir" ]]; then
+      target_dir="$custom_dir"
+    elif [[ "$auto_dir" == true ]]; then
+      target_dir="$archive_name"
+    fi
+
+    mkdir -p "$target_dir"
+    [[ "$quiet" == false ]] && echo "Extracting $file -> $target_dir..."
+
+    local extracted=false
+    case "$lower_file" in
+      *.tar|*.tar.*|*.tgz)
+        if [[ "$quiet" == true ]]; then
+          tar -x -f "$file" -C "$target_dir" && extracted=true
+        elif command -v pv >/dev/null 2>&1; then
+          pv -f "$file" | tar -x -f - -C "$target_dir" && extracted=true
+        else
+          tar -xv -f "$file" -C "$target_dir" && extracted=true
+        fi
+        ;;
+      *.zip)
+        if command -v unzip >/dev/null 2>&1; then
+          if [[ "$quiet" == true ]]; then
+            unzip -q "$file" -d "$target_dir" && extracted=true
+          else
+            unzip "$file" -d "$target_dir" && extracted=true
+          fi
+        elif [[ -n "$sevenz_bin" ]]; then
+          if [[ "$quiet" == true ]]; then
+            "$sevenz_bin" x -y -o"$target_dir" "$file" >/dev/null && extracted=true
+          else
+            "$sevenz_bin" x -y -o"$target_dir" "$file" && extracted=true
+          fi
+        else
+          echo "Error: Neither 'unzip' nor a 7-Zip binary (7zz, 7z, or 7za) is installed." >&2
+        fi
+        ;;
+      *.7z)
+        if [[ -n "$sevenz_bin" ]]; then
+          if [[ "$quiet" == true ]]; then
+            "$sevenz_bin" x -y -o"$target_dir" "$file" >/dev/null && extracted=true
+          else
+            "$sevenz_bin" x -y -o"$target_dir" "$file" && extracted=true
+          fi
+        else
+          echo "Error: No 7-Zip binary (7zz, 7z, or 7za) found." >&2
+        fi
+        ;;
+      *.rar)
+        if command -v unrar >/dev/null 2>&1; then
+          if [[ "$quiet" == true ]]; then
+            unrar x -o+ "$file" "$target_dir/" >/dev/null && extracted=true
+          else
+            unrar x -o+ "$file" "$target_dir/" && extracted=true
+          fi
+        elif [[ -n "$sevenz_bin" ]]; then
+          if [[ "$quiet" == true ]]; then
+            "$sevenz_bin" x -y -o"$target_dir" "$file" >/dev/null && extracted=true
+          else
+            "$sevenz_bin" x -y -o"$target_dir" "$file" && extracted=true
+          fi
+        else
+          echo "Error: Neither 'unrar' nor a 7-Zip binary (7zz, 7z, or 7za) is installed." >&2
+        fi
+        ;;
+      *)
+        echo "Error: Unsupported archive format for '$file'." >&2
+        continue
+        ;;
+    esac
+
+    if [[ "$extracted" == true ]]; then
+      if [[ "$delete_after" == true ]]; then
+        [[ "$quiet" == false ]] && echo "Deleting $file..."
+        rm -f -- "$file"
+      fi
+    else
+      echo "Error: Extraction failed for $file. Archive was kept." >&2
+    fi
+  done
 }
 
-extract_here() {
-  local file="$1"
+#compdef extract
 
-  if [[ -z "$file" || ! -f "$file" ]]; then
-    echo "Error: File '$file' not found." >&2
-    return 1
-  fi
+_extract() {
+  local state
 
-  pv "$file" | tar -xf - 
+  _arguments -s \
+    '(-d)-d[Delete archive after successful extraction]' \
+    '(-o)-o[Extract into a directory named after the archive]' \
+    '(-q)-q[Suppress progress and verbose output]' \
+    '-n[Specify custom target directory]:target directory:_files -/' \
+    '*:archive file:->archives'
+
+  case "$state" in
+    archives)
+      _files -g '(#i)*.(tar|tar.gz|tar.bz2|tar.xz|tar.zst|tar.lz|tar.lzma|tgz|zip|7z|rar)(-.)'
+      ;;
+  esac
 }
+
+# Register when sourced directly in ~/.zshrc rather than autoloaded from $fpath
+if [[ "${funcstack[1]}" != "_extract" ]]; then
+  compdef _extract extract
+fi
+
+autoload -Uz compinit && compinit
+zinit cdreplay -q
