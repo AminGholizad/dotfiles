@@ -11,6 +11,8 @@ local g = vim.g
 
 -- Default options from NvChad are here...
 
+o.relativenumber = true
+
 -- Windows PowerShell Setup
 if vim.fn.has("win32") == 1 then
   local powershell_options = {
@@ -23,6 +25,6 @@ if vim.fn.has("win32") == 1 then
   }
 
   for option, value in pairs(powershell_options) do
-    vim.opt[option] = value
+    o[option] = value
   end
 end
