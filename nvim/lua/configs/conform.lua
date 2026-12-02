@@ -3,7 +3,23 @@ local options = {
     lua = { "stylua" },
     css = { "prettier" },
     html = { "prettier" },
-    python = {"ruff_organize_imports","ruff_format"}
+    python = {"ruff_fix","ruff_format"}
+  },
+  formatters = {
+    ruff_fix = {
+      args = {
+        "check",
+        "--fix",
+        "--force-exclude",
+        "--select",
+        "I,F401",
+        "--exit-zero",
+        "--no-cache",
+        "--stdin-filename",
+        "$FILENAME",
+        "-",
+      },
+    },
   },
 
   format_on_save = {
